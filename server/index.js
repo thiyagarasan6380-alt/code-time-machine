@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 
 const run = promisify(execFile)
 const app = express()
+let busy = false
 const MAX_STEPS = 200
 const SKIP = /(^|\/)(node_modules|dist|build)\/|package-lock\.json$|yarn\.lock$|\.min\.(js|css)$/
 
@@ -46,7 +47,7 @@ function shrink(commits) {
 }
 
 app.use((req, res, next) => {
-  res.set('Access-Control-Allow-Origin', 'http://localhost:5173')
+  res.set('Access-Control-Allow-Origin', process.env.WEB_ORIGIN || 'http://localhost:5173')
   next()
 })
 
@@ -55,6 +56,8 @@ app.get('/api/history', async (req, res) => {
   if (!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(repo)) {
     return res.status(400).json({ error: 'Use a link like https://github.com/user/repo' })
   }
+  if (busy) return res.status(429).json({ error: 'Server busy, try again shortly' })
+  busy = true
   const dir = await mkdtemp(join(tmpdir(), 'ctm-'))
   try {
     await git(['clone', '--bare', '--single-branch', repo, dir])
@@ -68,7 +71,8 @@ app.get('/api/history', async (req, res) => {
     res.status(500).json({ error: 'Could not read that repository. Is it public?' })
   } finally {
     await rm(dir, { recursive: true, force: true })
+    busy = false
   }
 })
 
-app.listen(3001, '127.0.0.1', () => console.log('API on http://localhost:3001'))
+app.listen(process.env.PORT || 3001, '0.0.0.0', () => console.log('API on http://localhost:3001'))
