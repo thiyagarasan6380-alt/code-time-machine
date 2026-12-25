@@ -45,6 +45,11 @@ function shrink(commits) {
   return out
 }
 
+app.use((req, res, next) => {
+  res.set('Access-Control-Allow-Origin', 'http://localhost:5173')
+  next()
+})
+
 app.get('/api/history', async (req, res) => {
   const repo = String(req.query.repo || '').replace(/(\.git)?\/?$/, '')
   if (!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(repo)) {

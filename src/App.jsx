@@ -1,28 +1,51 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import { MathUtils } from 'three'
-import { commits } from './data'
+import { commits as sample } from './data'
 
+const API = import.meta.env.VITE_API_URL || 'http://localhost:3001'
 const colors = ['#4cc9f0', '#f72585', '#ffd166', '#80ed99', '#b794f6', '#ff9f68']
+const MAX_FILES = 300
 
-// State of every file after each commit
-const snapshots = commits.reduce((all, c) => [...all, { ...all.at(-1), ...c.changes }], [])
-
-// Every file keeps one fixed plot, grouped by folder
-const paths = Object.keys(snapshots.at(-1))
-const folders = [...new Set(paths.map((p) => p.split('/')[0]))]
-const plots = paths.map((path) => {
-  const folder = path.split('/')[0]
-  const d = folders.indexOf(folder)
-  const i = paths.filter((p) => p.startsWith(folder + '/')).indexOf(path)
-  return {
-    path,
-    color: colors[d % colors.length],
-    x: ((d % 3) - 1) * 7 + (i % 3) * 1.8 - 1.8,
-    z: Math.floor(d / 3) * 7 - 3.5 + Math.floor(i / 3) * 1.8,
+function buildCity(commits) {
+  const snapshots = []
+  const peak = {}
+  let state = {}
+  for (const c of commits) {
+    state = { ...state, ...c.changes }
+    snapshots.push(state)
+    for (const [p, n] of Object.entries(c.changes)) peak[p] = Math.max(peak[p] || 0, n)
   }
-})
+
+  // Keep the biggest files, grouped by folder
+  const districts = {}
+  Object.keys(peak).filter((p) => peak[p] > 0).sort((a, b) => peak[b] - peak[a]).slice(0, MAX_FILES)
+    .forEach((p) => { (districts[p.slice(0, p.lastIndexOf('/'))] ||= []).push(p) })
+
+  const groups = Object.values(districts)
+  const widthOf = (files) => Math.ceil(Math.sqrt(files.length)) * 1.7
+  const rowLimit = Math.max(Math.sqrt(groups.reduce((s, f) => s + (widthOf(f) + 2) ** 2, 0)), 12)
+  const plots = []
+  let x = 0, z = 0, depth = 0, width = 0
+  groups.forEach((files, d) => {
+    const w = widthOf(files)
+    const cols = Math.ceil(Math.sqrt(files.length))
+    if (x && x + w > rowLimit) { x = 0; z += depth + 2; depth = 0 }
+    files.forEach((path, i) => plots.push({
+      path,
+      color: colors[d % colors.length],
+      x: x + (i % cols) * 1.7,
+      z: z + Math.floor(i / cols) * 1.7,
+    }))
+    x += w + 2
+    width = Math.max(width, x)
+    depth = Math.max(depth, w)
+  })
+
+  const size = Math.max(width, z + depth, 1)
+  return { commits, snapshots, plots, scale: Math.min(24 / size, 1.4), center: [-width / 2, -(z + depth) / 2] }
+}
 
 function Building({ plot, lines, onHover }) {
   const mesh = useRef()
@@ -32,7 +55,8 @@ function Building({ plot, lines, onHover }) {
 
   useFrame((_, delta) => {
     const m = mesh.current
-    m.scale.y = MathUtils.damp(m.scale.y, Math.max(lines / 40, 0.001), 4, delta)
+    const target = lines ? Math.min(Math.sqrt(lines) / 3, 10) : 0.001
+    m.scale.y = MathUtils.damp(m.scale.y, target, 4, delta)
     m.position.y = m.scale.y / 2
     m.visible = m.scale.y > 0.02
     flash.current = MathUtils.damp(flash.current, 0, 2, delta)
@@ -54,17 +78,44 @@ function Building({ plot, lines, onHover }) {
 }
 
 export default function App() {
+  const [data, setData] = useState({ commits: sample, id: 0 })
   const [step, setStep] = useState(0)
   const [playing, setPlaying] = useState(true)
   const [hovered, setHovered] = useState(null)
-  const last = commits.length - 1
+  const [repo, setRepo] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const city = useMemo(() => buildCity(data.commits), [data])
+  const last = city.commits.length - 1
   const running = playing && step < last
+  const commit = city.commits[step]
 
   useEffect(() => {
     if (!running) return
-    const timer = setTimeout(() => setStep((s) => s + 1), 1800)
+    const wait = Math.max(250, Math.min(1800, 30000 / last))
+    const timer = setTimeout(() => setStep((s) => s + 1), wait)
     return () => clearTimeout(timer)
-  }, [running, step])
+  }, [running, step, last])
+
+  const load = async (e) => {
+    e.preventDefault()
+    setLoading(true)
+    setError('')
+    try {
+      const res = await fetch(`${API}/api/history?repo=${encodeURIComponent(repo.trim())}`)
+      const body = await res.json()
+      if (!res.ok) throw new Error(body.error)
+      if (!body.commits.length) throw new Error('That repository has no commits')
+      setData((d) => ({ commits: body.commits, id: d.id + 1 }))
+      setStep(0)
+      setPlaying(true)
+      setHovered(null)
+    } catch (err) {
+      setError(err instanceof TypeError ? 'Cannot reach the server. Run: npm run server' : err.message)
+    } finally {
+      setLoading(false)
+    }
+  }
 
   const toggle = () => {
     if (step === last) { setStep(0); setPlaying(true) } else setPlaying(!playing)
@@ -72,23 +123,34 @@ export default function App() {
 
   return (
     <>
-      <Canvas camera={{ position: [16, 14, 18], fov: 45 }}>
+      <Canvas camera={{ position: [18, 16, 22], fov: 45 }}>
         <color attach="background" args={['#14203a']} />
-        <fog attach="fog" args={['#14203a', 30, 65]} />
         <ambientLight intensity={0.7} />
         <directionalLight position={[8, 15, 5]} intensity={2} />
-        {plots.map((p) => (
-          <Building key={p.path} plot={p} lines={snapshots[step][p.path] || 0} onHover={setHovered} />
-        ))}
+        <group key={data.id} scale={city.scale}>
+          <group position={[city.center[0], 0, city.center[1]]}>
+            {city.plots.map((p) => (
+              <Building key={p.path} plot={p} lines={city.snapshots[step][p.path] || 0} onHover={setHovered} />
+            ))}
+          </group>
+        </group>
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, 0]}>
           <planeGeometry args={[80, 80]} />
           <meshStandardMaterial color="#22304f" />
         </mesh>
-        <OrbitControls autoRotate autoRotateSpeed={0.5} maxPolarAngle={1.45} minDistance={8} maxDistance={45} />
+        <OrbitControls autoRotate autoRotateSpeed={0.5} maxPolarAngle={1.45} minDistance={8} maxDistance={60} />
       </Canvas>
       <div className="panel">
         <h1>Code Time Machine</h1>
-        <p>{hovered ? `${hovered}: ${snapshots[step][hovered] || 0} lines` : 'Hover a building to inspect it'}</p>
+        <form onSubmit={load}>
+          <input
+            aria-label="GitHub repository link" placeholder="https://github.com/user/repo"
+            value={repo} onChange={(e) => setRepo(e.target.value)} required
+          />
+          <button disabled={loading}>{loading ? 'Loading...' : 'Build city'}</button>
+        </form>
+        {error && <p role="alert">{error}</p>}
+        <p>{hovered ? `${hovered}: ${city.snapshots[step][hovered] || 0} lines` : data.id ? 'Hover a building to inspect it' : 'Showing a sample city'}</p>
       </div>
       <div className="timeline">
         <button onClick={toggle}>{running ? 'Pause' : 'Play'}</button>
@@ -96,7 +158,7 @@ export default function App() {
           type="range" aria-label="Commit" min="0" max={last} value={step}
           onChange={(e) => { setPlaying(false); setStep(Number(e.target.value)) }}
         />
-        <span>{step + 1}/{commits.length}: {commits[step].message}</span>
+        <span>{step + 1}/{last + 1}: {commit.message}{commit.author && ` (${commit.author})`}</span>
       </div>
     </>
   )
