@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { MathUtils } from 'three'
 import gsap from 'gsap'
+import Quadcopter from './Quadcopter'
 import Robot from './Robot'
 import { height } from './City'
 
@@ -64,10 +65,9 @@ function Drone({ index, target }) {
     p.z = MathUtils.damp(p.z, goal[2] + Math.cos(t * 2 + index) * 0.6, 3, delta)
   })
   return (
-    <mesh ref={drone} position={[0, 15, 0]}>
-      <octahedronGeometry args={[0.5]} />
-      <meshBasicMaterial color={hues[index % hues.length]} toneMapped={false} />
-    </mesh>
+    <group ref={drone} position={[0, 15, 0]}>
+      <Quadcopter color={hues[index % hues.length]} />
+    </group>
   )
 }
 
