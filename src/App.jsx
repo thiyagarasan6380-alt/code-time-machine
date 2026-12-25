@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Canvas, useFrame } from '@react-three/fiber'
+import { useEffect, useMemo, useState } from 'react'
+import { Canvas } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
-import { MathUtils } from 'three'
+import { Sky, Tower } from './City'
 import { commits as sample } from './data'
 import { Bloom, EffectComposer } from '@react-three/postprocessing'
 import { Actors, Flight, Sound } from './Effects'
@@ -49,36 +49,6 @@ function buildCity(commits) {
   return { commits, snapshots, plots, scale: Math.min(24 / size, 1.4), center: [-width / 2, -(z + depth) / 2] }
 }
 
-function Building({ plot, lines, onHover }) {
-  const mesh = useRef()
-  const flash = useRef(0)
-
-  useEffect(() => { if (lines) flash.current = 1.2 }, [lines])
-
-  useFrame((_, delta) => {
-    const m = mesh.current
-    const target = lines ? Math.min(Math.sqrt(lines) / 3, 10) : 0.001
-    m.scale.y = MathUtils.damp(m.scale.y, target, 4, delta)
-    m.position.y = m.scale.y / 2
-    m.visible = m.scale.y > 0.02
-    flash.current = MathUtils.damp(flash.current, 0, 2, delta)
-    m.material.emissiveIntensity = 0.15 + flash.current
-  })
-
-  return (
-    <mesh
-      ref={mesh}
-      position={[plot.x, 0, plot.z]}
-      scale={[1, 0.001, 1]}
-      onPointerOver={(e) => { if (lines) { e.stopPropagation(); onHover(plot.path) } }}
-      onPointerOut={() => onHover(null)}
-    >
-      <boxGeometry args={[1.3, 1, 1.3]} />
-      <meshStandardMaterial color={plot.color} emissive={plot.color} />
-    </mesh>
-  )
-}
-
 export default function App() {
   const [data, setData] = useState({ commits: sample, id: 0 })
   const [step, setStep] = useState(0)
@@ -92,12 +62,14 @@ export default function App() {
   const running = playing && step < last
   const commit = city.commits[step]
 
+  const destroying = Object.values(commit.changes).includes(0)
+
   useEffect(() => {
     if (!running) return
-    const wait = Math.max(250, Math.min(1800, 30000 / last))
+    const wait = destroying ? 3500 : Math.max(250, Math.min(1800, 30000 / last))
     const timer = setTimeout(() => setStep((s) => s + 1), wait)
     return () => clearTimeout(timer)
-  }, [running, step, last])
+  }, [running, step, last, destroying])
 
   const load = async (e) => {
     e.preventDefault()
@@ -126,20 +98,20 @@ export default function App() {
   return (
     <>
       <Canvas camera={{ position: [18, 16, 22], fov: 45 }}>
-        <color attach="background" args={['#14203a']} />
+        <Sky />
         <ambientLight intensity={0.7} />
         <directionalLight position={[8, 15, 5]} intensity={2} />
         <group key={data.id} scale={city.scale}>
           <group position={[city.center[0], 0, city.center[1]]}>
             {city.plots.map((p) => (
-              <Building key={p.path} plot={p} lines={city.snapshots[step][p.path] || 0} onHover={setHovered} />
+              <Tower key={p.path} plot={p} lines={city.snapshots[step][p.path] || 0} onHover={setHovered} />
             ))}
             <Actors city={city} step={step} />
           </group>
         </group>
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, 0]}>
           <planeGeometry args={[80, 80]} />
-          <meshStandardMaterial color="#22304f" />
+          <meshStandardMaterial color="#0a0716" metalness={0.8} roughness={0.35} />
         </mesh>
         <Flight key={data.id} />
         <EffectComposer>
@@ -161,7 +133,7 @@ export default function App() {
       </div>
       <div className="timeline">
         <button onClick={toggle}>{running ? 'Pause' : 'Play'}</button>
-        <Sound step={step} />
+        <Sound step={step} destroying={destroying} />
         <input
           type="range" aria-label="Commit" min="0" max={last} value={step}
           onChange={(e) => { setPlaying(false); setStep(Number(e.target.value)) }}

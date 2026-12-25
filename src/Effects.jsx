@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { MathUtils } from 'three'
 import gsap from 'gsap'
+import Robot from './Robot'
+import { height } from './City'
 
 const hues = ['#ffffff', '#ff5d8f', '#7cf5ff', '#ffe66d', '#a0ff8f', '#c9a7ff']
 
@@ -30,15 +32,17 @@ function Burst({ plot }) {
 
   useFrame((_, delta) => {
     age.current += delta
+    points.current.visible = age.current > 1.4
+    if (age.current < 1.4) return
     const attr = points.current.geometry.attributes.position
     for (let i = 0; i < attr.count; i++) {
       attr.setXYZ(i,
         attr.getX(i) + speed[i * 3] * delta,
-        attr.getY(i) + (speed[i * 3 + 1] - 9 * age.current) * delta,
+        attr.getY(i) + (speed[i * 3 + 1] - 9 * (age.current - 1.4)) * delta,
         attr.getZ(i) + speed[i * 3 + 2] * delta)
     }
     attr.needsUpdate = true
-    points.current.material.opacity = Math.max(1 - age.current / 1.5, 0)
+    points.current.material.opacity = Math.max(1 - (age.current - 1.4) / 1.5, 0)
   })
 
   return (
@@ -73,24 +77,41 @@ export function Actors({ city, step }) {
   const now = city.snapshots[step]
   const before = city.snapshots[step - 1] || {}
   const changed = city.plots.find((p) => p.path in commit.changes)
-  const target = changed && [changed.x, Math.min(Math.sqrt(now[changed.path] || 0) / 3, 10) + 1.5, changed.z]
+  const target = changed && [changed.x, height(now[changed.path] || 0) + 2, changed.z]
   const gone = city.plots.filter((p) => before[p.path] > 0 && !now[p.path]).slice(0, 10)
 
   return (
     <>
       {authors.map((a, i) => <Drone key={a} index={i} target={a === (commit.author || 'You') ? target : null} />)}
+      <Robot target={gone[0]} />
       {gone.map((p) => <Burst key={`${step}-${p.path}`} plot={p} />)}
     </>
   )
 }
 
-export function Sound({ step }) {
+export function Sound({ step, destroying }) {
   const [on, setOn] = useState(false)
   const audio = useRef()
 
   useEffect(() => {
     const ctx = audio.current
     if (!on || !ctx) return
+    if (destroying) {
+      // Original demolition beat: low metallic hits
+      for (let i = 0; i < 8; i++) {
+        const at = ctx.currentTime + i * 0.35
+        const o = ctx.createOscillator(), g = ctx.createGain()
+        o.type = 'sawtooth'
+        o.frequency.setValueAtTime(i % 4 === 3 ? 130 : 90, at)
+        o.frequency.exponentialRampToValueAtTime(40, at + 0.3)
+        g.gain.setValueAtTime(0.25, at)
+        g.gain.exponentialRampToValueAtTime(0.001, at + 0.3)
+        o.connect(g).connect(ctx.destination)
+        o.start(at)
+        o.stop(at + 0.3)
+      }
+      return
+    }
     const osc = ctx.createOscillator(), gain = ctx.createGain()
     osc.frequency.value = [262, 294, 330, 392, 440][step % 5]
     gain.gain.setValueAtTime(0.08, ctx.currentTime)
@@ -98,7 +119,7 @@ export function Sound({ step }) {
     osc.connect(gain).connect(ctx.destination)
     osc.start()
     osc.stop(ctx.currentTime + 0.5)
-  }, [step, on])
+  }, [step, on, destroying])
 
   const toggle = () => {
     audio.current ||= new AudioContext()
