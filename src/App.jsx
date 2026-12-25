@@ -3,6 +3,8 @@ import { Canvas, useFrame } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import { MathUtils } from 'three'
 import { commits as sample } from './data'
+import { Bloom, EffectComposer } from '@react-three/postprocessing'
+import { Actors, Flight, Sound } from './Effects'
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:3001'
 const colors = ['#4cc9f0', '#f72585', '#ffd166', '#80ed99', '#b794f6', '#ff9f68']
@@ -132,13 +134,18 @@ export default function App() {
             {city.plots.map((p) => (
               <Building key={p.path} plot={p} lines={city.snapshots[step][p.path] || 0} onHover={setHovered} />
             ))}
+            <Actors city={city} step={step} />
           </group>
         </group>
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, 0]}>
           <planeGeometry args={[80, 80]} />
           <meshStandardMaterial color="#22304f" />
         </mesh>
-        <OrbitControls autoRotate autoRotateSpeed={0.5} maxPolarAngle={1.45} minDistance={8} maxDistance={60} />
+        <Flight key={data.id} />
+        <EffectComposer>
+          <Bloom intensity={0.9} luminanceThreshold={0.5} mipmapBlur />
+        </EffectComposer>
+        <OrbitControls makeDefault autoRotate autoRotateSpeed={0.5} maxPolarAngle={1.45} minDistance={8} maxDistance={60} />
       </Canvas>
       <div className="panel">
         <h1>Code Time Machine</h1>
@@ -154,6 +161,7 @@ export default function App() {
       </div>
       <div className="timeline">
         <button onClick={toggle}>{running ? 'Pause' : 'Play'}</button>
+        <Sound step={step} />
         <input
           type="range" aria-label="Commit" min="0" max={last} value={step}
           onChange={(e) => { setPlaying(false); setStep(Number(e.target.value)) }}
